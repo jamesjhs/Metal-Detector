@@ -75,7 +75,7 @@ The single coil acts as both transmitter and receiver. When metal enters the fie
 ║   pin  4 (VCO out) ──────────────────── feedback    ║
 ║              └────────────────────── pin 3 ✓        ║
 ╚══════════════════════════════════════════════════════╝
-         │ pin 13 (PC2 error voltage, ~4.5V at null)
+         │ pin 13 (PC2 pulses / loop-control source)
          ▼
 ╔═══════════════════════════════════╗
 ║  PLL LOOP FILTER                  ║
@@ -92,11 +92,12 @@ The single coil acts as both transmitter and receiver. When metal enters the fie
 ╔═══════════════════════════════════════════════════╗
 ║  AC COUPLING / HIGH-PASS DRIFT BLOCK              ║
 ║                                                   ║
-║  in ──[1µF]──┬──[500kΩ + 1MΩ pot]──────────────── ║ ──► to Amp Stage 1
-║              │                        [10MΩ]      ║
-║             [S1] ZERO button           │          ║
-║              │  (N.O. momentary)      GND         ║
-║             GND  (discharges 1µF)                 ║
+║  loop voltage in ──[1µF]──┬────────────────────── ║ ──► to Amp Stage 1
+║                           │                       ║
+║                           ├──[500kΩ + 1MΩ pot]── VREF
+║                           │                       ║
+║                           └──[S1] ZERO button─── VREF
+║                              (N.O. momentary)     ║
 ║                                                   ║
 ║  fc ≈ 0.1Hz  Blocks drift, passes metal events    ║
 ╚═══════════════════════════════════════════════════╝
@@ -104,6 +105,10 @@ The single coil acts as both transmitter and receiver. When metal enters the fie
          ▼
 ╔══════════════════════════════════════════════════════╗
 ║  AMP STAGE 1 — LM358 SINGLE-SUPPLY (U2A)             ║
+║                                                      ║
+║  U2A pin 3 = non-inverting input (+)                 ║
+║  U2A pin 2 = inverting input (−)                     ║
+║  U2A pin 1 = output                                  ║
 ║                                                      ║
 ║  +5V ──[47kΩ]──┬──[47kΩ]── GND                       ║
 ║                │                                     ║
@@ -113,14 +118,10 @@ The single coil acts as both transmitter and receiver. When metal enters the fie
 ║                │                                     ║
 ║               GND                                    ║
 ║                                                      ║
-║  HP block out ──[100nF]──┬──► (+) LM358              ║
-║                          │                           ║
-║                        [470kΩ]                       ║
-║                          │                           ║
-║                         VREF                         ║
+║  HP block out ─────────────► pin 3 (+)               ║
 ║                                                      ║
-║  (−) ──[10kΩ]── VREF                                 ║
-║  (−) ──[90kΩ]── output                               ║
+║  pin 2 (−) ──[10kΩ]── VREF                           ║
+║  pin 2 (−) ──[90kΩ]── pin 1 output                   ║
 ║                                                      ║
 ║  Non-inverting gain = 1 + (90kΩ/10kΩ) = 10×          ║
 ║  No-target output sits near VREF; target events      ║
@@ -167,7 +168,7 @@ The single coil acts as both transmitter and receiver. When metal enters the fie
 ║                        ║   ║  (−) ──── output (direct)         ║
 ║  [1MΩ]──(−)──[10µF]   ║   ║  Decouples load of LM3914 and     ║
 ║          │             ║   ║  555 from amp chain                ║
-║         (+)──GND       ║   ║  Output: clean 0–5V DC            ║
+║         (+)──VREF      ║   ║  Output: scaled detector DC        ║
 ║                        ║   ╚══════════════════╤═════════════════╝
 ║  τ = 10s               ║                      │
 ║  Output ──[1MΩ]──►     ║                      │
@@ -232,12 +233,13 @@ The single coil acts as both transmitter and receiver. When metal enters the fie
 5. AC coupling/high-pass drift block
 - Rejects ultra-slow baseline drift (temperature, coil warm-up, hand proximity).
 - Passes faster target-induced changes.
-- The 500k fixed resistor plus 1M pot trims cutoff behavior around the very-low-frequency drift region; reset switch provides instant zero reference by discharging the coupling capacitor.
+- The 1uF coupling capacitor and 500k fixed resistor plus 1M pot form a single high-pass node biased to VREF, so the LM358 input sees a valid single-supply midpoint.
+- The reset switch momentarily pulls the high-pass node back to VREF, giving an instant no-target zero reference without adding a second high-pass pole.
 
 6. Amplifier stage 1
 - Uses one LM358 section as a 5V single-supply, non-inverting gain stage.
 - A 47k/47k divider creates VREF at about 2.5V, decoupled with 10uF and 100nF.
-- The high-pass signal is AC-coupled into the LM358 + input and biased to VREF through 470k.
+- The high-pass node feeds the LM358 + input directly; that node is already AC-coupled and biased to VREF by the drift block.
 - Gain is about 10x using 90k feedback and 10k to VREF.
 - No-target output sits near VREF; target events swing above or below that midpoint.
 
@@ -291,9 +293,9 @@ Recommended topology:
 - Create VREF = 2.5V from 5V rail using 47k/47k divider.
 - Add 10uF || 100nF from VREF to GND to stabilize the reference.
 
-2. AC-coupled non-inverting stage around VREF
-- Signal from drift high-pass goes through 100nF coupling capacitor to op-amp + input node.
-- Bias that + input node to VREF with 470k.
+2. Non-inverting stage around VREF
+- Signal from the drift high-pass node goes directly to op-amp + input.
+- Do not add another 100nF series coupling capacitor here; the 1uF drift-block capacitor is already the intended high-pass element.
 - Use feedback for gain about 10x: Rf=90k, Rg=10k from output to - input to VREF.
 
 3. Output behavior
@@ -308,11 +310,7 @@ Text schematic (single-supply Stage 1):
 			|
 		   VREF (2.5V) -- 10uF || 100nF -- GND
 
-From HP block --100nF--+--> (+) op-amp (LM358/MCP6002)
-					   |
-					  470k
-					   |
-					  VREF
+From HP block ------------------> (+) op-amp (LM358/MCP6002)
 
 (-) op-amp <--10k-- VREF
 (-) op-amp <--90k-- OUT
@@ -338,7 +336,7 @@ Why this is better than a TL072 on single supply:
 | Drift block | 1uF + 500k + 1M pot + reset switch | High-pass drift rejection + re-zero around ~0.1Hz |
 | Amp 1 | LM358/LMV358/MCP6002 | Single-supply non-inverting gain ~10x, biased around 2.5V VREF |
 | Amp 2 | LM358/LMV358/MCP6002 | Single-supply inverting gain ~10x around 2.5V VREF + sensitivity trim |
-| Auto-zero | TL072/LM358/TLV9002 integrator | Slow baseline recenter feedback |
+| Auto-zero | LM358/TLV9002 integrator | Slow baseline recenter feedback around VREF |
 | Buffer | LM358/TLV9002 | Unity output driver for split loads |
 | LED display | LM3914 + 10 LEDs | Bargraph output from buffered signal |
 | Audio VCO | NE555 | Astable, CV pin modulated by detection voltage |
@@ -363,7 +361,7 @@ NE555 CV pin - feeding your detection voltage into pin 5 directly controls the o
 
 ## Next Step (ESP32 Integration)
 
-When you're ready to bring in the ESP32, the buffer stage output (0–5V DC) maps directly to an ADC pin. The VCO stage can be replaced by a PWM tone from the ESP32, and the LM3914 can be replaced by a software bar graph on a display. The analog front-end (coil → PLL → amps) stays identical.
+When you're ready to bring in the ESP32, scale and protect the buffer output before feeding an ADC pin. ESP32 ADC inputs are not 5V tolerant, so map the detector span into the 0–3.3V range with a divider/clamp or an op-amp stage powered from 3.3V. The VCO stage can be replaced by a PWM tone from the ESP32, and the LM3914 can be replaced by a software bar graph on a display. The analog front-end (coil → PLL → amps) stays conceptually identical.
 
 ---
 
