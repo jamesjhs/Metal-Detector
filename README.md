@@ -1,739 +1,883 @@
-# Metal Detector - Current Working Design Notes
+# Metal Detector - Five Veroboard Working Design
 
-This README keeps the project notes from the workspace session, with the current build decisions consolidated at the top. Older transcript sections later in the file are useful background, but the revised circuit block diagram and component summary below should be treated as the current design.
+This README is the current build reference for a single-coil PLL metal detector split across five independent veroboards joined with edge connectors.
 
----
+Current architecture:
 
-## User
-eventually we're going to make a metal detector with a esp32 chip. but first let's get the electronics right. you're an electronics circuit designer, designing circuits for hobbyist electronics makers to teach them an introduction to circuit design. suggest a circuit flow for a metal detector using a single coil, a phase-locked loop and several amplifier stages, to output data to an LED bar graph display running from a LM3914 chip, and a loudspeaker which varies its frequency based on coil detecting something
-
-## Assistant
-# Metal Detector Circuit Design - Single Coil, PLL-Based
-
-## Design Philosophy
-
-The single coil acts as both transmitter and receiver. When metal enters the field, it changes the coil's inductance, which shifts the oscillator frequency. A PLL converts that frequency shift into a DC voltage - your detection signal - which then drives all outputs.
-
----
-
-## Revised Circuit Block Diagrams
-╔══════════════════════════════════════════════════════════════════════════════════╗
-║  POWER SUPPLY                                                                    ║
-║                                                                                  ║
-║  9V Battery ──[PP3 connector]──┬──────────────────────── +9V rail               ║
-║                                │                                                 ║
-║                              [78L05]── 100nF ──GND                              ║
-║                                │                                                 ║
-║                               +5V rail (CD4046 Vdd, LM3914)                     ║
-║                10µF elec. across both rails to GND                              ║
-╚══════════════════════════════════════════════════════════════════════════════════╝
-                    │ +9V                          │ +5V
-                    ▼                              ▼
-╔══════════════════════════════════════════╗
-║  COLPITTS OSCILLATOR                     ║
-║                                          ║
-║   +9V                                    ║
-║    │                                     ║
-║  [Rc 4.7kΩ]──────────────── C (2N2222)  ║
-║    │                         │            ║
-║  [R1 47kΩ] ──┐         [Rb 10kΩ]─── B   ║ ←── tank feedback
-║    │         ├─[100nF bypass]            ║
-║  [R2 10kΩ] ──┘             E            ║
-║    │                        │            ║
-║   GND                    [Re 1.2kΩ]     ║
-║                              │           ║
-║                 ┌────────────┴───────[C2 22nF]──── GND
-║                 │            │                     
-║           [L 0.5mH]       [C1 6.8nF]              
-║           [Rs 5.5Ω]          │                     
-║                 │           GND                    
-║                GND                                 
-║                                                    ║
-║  f₀ ≈ 81.94kHz   Q ≈ 46.8   Rp ≈ 12kΩ            ║
-║  Output: collector ──[100pF]──────────────────────────────────►  to PLL
-╚══════════════════════════════════════════╝
-                                                │
-                    ┌───────────────────────────┘ (square wave signal in)
-                    ▼
-╔══════════════════════════════════════════════════════╗
-║  CD4046 PHASE-LOCKED LOOP                            ║
-║                                                      ║
-║   +5V ──── pin 16 (Vdd)      pin 8 (GND) ─── GND   ║
-║                                                      ║
-║   Signal in ─────────────── pin 14 (SIGIN)          ║
-║   VCO feedback ──────────── pin  3 (COMPIN)         ║
-║                                                      ║
-║   PHASE COMPARATOR 2                                 ║
-║   pin 1 (PC1 disable) ─── +5V                       ║
-║   pin 13 (PC2 out) ─────────────── [LP filter below]║
-║                                                      ║
-║   VCO TUNING                                         ║
-║   pin 11 (R1) ──[12kΩ]──── +5V  (f_max ≈ 104kHz)  ║
-║   pin 12 (R2) ──[22kΩ]──── GND  (f_min ≈  57kHz)  ║
-║   pin  6 ──[1nF]── pin 7         (Cvco)             ║
-║   pin  9 (VCO in) ◄──────────────────               ║
-║   pin  4 (VCO out) ──────────────────── feedback    ║
-║              └────────────────────── pin 3 ✓        ║
-╚══════════════════════════════════════════════════════╝
-         │ pin 13 (PC2 pulses / loop-control source)
-         ▼
-╔═══════════════════════════════════╗
-║  PLL LOOP FILTER                  ║
-║  (low-pass, removes 82kHz carrier)║
-║                                   ║
-║  pin 13 ──[10kΩ]──┬── pin 9      ║
-║                  [100nF]          ║
-║                   │               ║
-║                  GND              ║
-║  τ = 1ms  BW ≈ 1.6kHz            ║
-╚═══════════════════════════════════╝
-         │ slow DC error voltage
-         ▼
-╔═══════════════════════════════════════════════════╗
-║  AC COUPLING / HIGH-PASS DRIFT BLOCK              ║
-║                                                   ║
-║  loop voltage in ──[1µF]──┬────────────────────── ║ ──► to Amp Stage 1
-║                           │                       ║
-║                           ├──[500kΩ + 1MΩ pot]── VREF
-║                           │                       ║
-║                           └──[S1] ZERO button─── VREF
-║                              (N.O. momentary)     ║
-║                                                   ║
-║  fc ≈ 0.1Hz  Blocks drift, passes metal events    ║
-╚═══════════════════════════════════════════════════╝
-         │
-         ▼
-╔══════════════════════════════════════════════════════╗
-║  AMP STAGE 1 — LM358 SINGLE-SUPPLY (U2A)             ║
-║                                                      ║
-║  U2A pin 3 = non-inverting input (+)                 ║
-║  U2A pin 2 = inverting input (−)                     ║
-║  U2A pin 1 = output                                  ║
-║                                                      ║
-║  +5V ──[47kΩ]──┬──[47kΩ]── GND                       ║
-║                │                                     ║
-║              VREF ≈ 2.5V                             ║
-║                │                                     ║
-║              [10µF || 100nF]                         ║
-║                │                                     ║
-║               GND                                    ║
-║                                                      ║
-║  HP block out ─────────────► pin 3 (+)               ║
-║                                                      ║
-║  pin 2 (−) ──[10kΩ]── VREF                           ║
-║  pin 2 (−) ──[90kΩ]── pin 1 output                   ║
-║                                                      ║
-║  Non-inverting gain = 1 + (90kΩ/10kΩ) = 10×          ║
-║  No-target output sits near VREF; target events      ║
-║  swing above/below VREF within LM358 output range.   ║
-╚══════════════════════════════════════════════════════╝
-         │
-         ▼
-╔══════════════════════════════════════════════════════╗
-║  AMP STAGE 2 — LM358 SINGLE-SUPPLY (U2B)             ║
-║                                                      ║
-║  LM358 pin 8 = +5V, pin 4 = GND                      ║
-║  U2B pin 5 = non-inverting input (+)                 ║
-║  U2B pin 6 = inverting input (−), summing node       ║
-║  U2B pin 7 = output                                  ║
-║                                                      ║
-║  Inverting gain stage referenced to VREF             ║
-║                                                      ║
-║  Stage 1 out ──[10kΩ]──┬──► pin 6 (−)               ║
-║                        │                             ║
-║  VREF trim wiper ─[100kΩ]                            ║
-║                        │                             ║
-║  pin 7 output ──[100kΩ]┘  feedback Rf                ║
-║                                                      ║
-║  pin 5 (+) ◄──────────── VREF ≈ 2.5V                 ║
-║  pin 7 output ──────────► to auto-zero/buffer        ║
-║                                                      ║
-║  Gain around VREF = −100kΩ/10kΩ = −10×               ║
-║  Inverting form is chosen for summing convenience,   ║
-║  not because the detector signal requires inversion. ║
-║  VREF trim injects a tiny adjustable DC correction   ║
-║  into pin 6 so no-target output can be set near VREF.║
-║  Total chain gain from PLL error: about ×100.        ║
-╚══════════════════════════════════════════════════════╝
-         │                          │
-         │ ◄── feedback ────────────┤
-         │                          │
-         ▼                          ▼
-╔═══════════════════════╗   ╔════════════════════════════════════╗
-║  AUTO-ZERO INTEGRATOR  ║   ║  AMP STAGE 3 — LM358/TLV9002     ║
-║  LM358/TLV9002 (U3A)   ║   ║  BUFFER (U3B)                     ║
-║                        ║   ║                                    ║
-║  Integrates Stage 2    ║   ║  Unity gain voltage follower       ║
-║  output slowly         ║   ║  (+) ◄── Stage 2 output           ║
-║                        ║   ║  (−) ──── output (direct)         ║
-║  [1MΩ]──(−)──[10µF]   ║   ║  Decouples load of LM3914 and     ║
-║          │             ║   ║  555 from amp chain                ║
-║         (+)──VREF      ║   ║  Output: scaled detector DC        ║
-║                        ║   ╚══════════════════╤═════════════════╝
-║  τ = 10s               ║                      │
-║  Output ──[1MΩ]──►     ║                      │
-║  Stage 2 pin 6 sum node║          ┌───────────┤
-║                        ║          │           │
-║  [S1] same ZERO button ║          ▼           ▼
-║  shorts 10µF cap       ║
-╚═══════════════════════╝
-                            ╔══════════════════╗  ╔══════════════════════════════╗
-                            ║  LM3914          ║  ║  NE555 AUDIO VCO (astable)   ║
-                            ║  LED BARGRAPH    ║  ║                              ║
-                            ║                  ║  ║  +9V ── pin 8 (Vcc)         ║
-                            ║  pin 5 ◄─ sig in ║  ║  pin 1 (GND) ── GND         ║
-                            ║  pin 6  REF LO   ║  ║                              ║
-                            ║    └── GND       ║  ║  pin 5 (CV) ◄─ buffer out   ║
-                            ║  pin 4  REF HI   ║  ║  (detection voltage)         ║
-                            ║    └─[1.2kΩ]─    ║  ║  No metal: ~400Hz            ║
-                            ║    ─[2kΩ pot]─5V ║  ║  Full signal: ~2kHz          ║
-                            ║  (sets full scale)║  ║                              ║
-                            ║  pin 9  MODE      ║  ║  R1 ──[1kΩ]── pin 7         ║
-                            ║    └── +5V (BAR) ║  ║  R2 ──[10kΩ pot]── pin 6/2  ║
-                            ║                  ║  ║  C  ──[10nF]── pin 6 to GND  ║
-                            ║  LED1–7:  GREEN  ║  ║  pin 3 (output) ────────►   ║
-                            ║  LED8–9:  YELLOW ║  ║                    │         ║
-                            ║  LED10:   RED    ║  ╚════════════════════╪═════════╝
-                            ║  Rlim: 1.2kΩ     ║                       │
-                            ║  (pins 6–7)       ║                       ▼
-                            ╚══════════════════╝          ╔═════════════════════════╗
-                                                          ║  SPEAKER DRIVER          ║
-                                                          ║                          ║
-                                                          ║  555 out ──[1kΩ]── B    ║
-                                                          ║           2N2222   │     ║
-                                                          ║                    C     ║
-                                                          ║  +9V ──[speaker 8Ω]─┘  ║
-                                                          ║  [1N4148 flyback across  ║
-                                                          ║   speaker terminals]     ║
-                                                          ║                    E     ║
-                                                          ║                    │     ║
-                                                          ║                   GND    ║
-                                                          ╚═════════════════════════╝
-
-## Plain Text Explanation (Complete Remapped Circuit)
-
-1. Power block
-- Creates two rails: 9V for oscillator/audio power stages and 5V for CD4046B/LM3914 logic domain.
-- Keeps PLL behavior stable as battery voltage drifts.
-
-2. Colpitts driver block
-- Converts coil inductance changes into oscillator frequency changes.
-- The 2N2222 provides loop gain; C1/C2 set the capacitive divider ratio and tank effective capacitance.
-
-3. CD4046B PLL block
-- Compares incoming Colpitts frequency against internal VCO feedback.
-- Produces phase/frequency error pulses that encode whether the coil oscillator moved up or down in frequency.
-- Uses PC2 for the main loop because it behaves as a phase/frequency detector and captures/tracks frequency shifts more predictably than PC1 for this detector.
-- Pin 1 is tied high in the current design to disable the unused PC1 path. If a lock LED is wanted later, use an external lock detector from the loop/control voltage or PC2 activity rather than loading the loop node directly.
-
-4. Loop low-pass block
-- Averages PLL pulses into a smooth error voltage.
-- Removes high-frequency detector ripple so downstream amps see usable signal, not pulse train residue.
-
-5. AC coupling/high-pass drift block
-- Rejects ultra-slow baseline drift (temperature, coil warm-up, hand proximity).
-- Passes faster target-induced changes.
-- The 1uF coupling capacitor and 500k fixed resistor plus 1M pot form a single high-pass node biased to VREF, so the LM358 input sees a valid single-supply midpoint.
-- The reset switch momentarily pulls the high-pass node back to VREF, giving an instant no-target zero reference without adding a second high-pass pole.
-
-6. Amplifier stage 1
-- Uses one LM358 section as a 5V single-supply, non-inverting gain stage.
-- A 47k/47k divider creates VREF at about 2.5V, decoupled with 10uF and 100nF.
-- The high-pass node feeds the LM358 + input directly; that node is already AC-coupled and biased to VREF by the drift block.
-- Gain is about 10x using 90k feedback and 10k to VREF.
-- No-target output sits near VREF; target events swing above or below that midpoint.
-
-7. Amplifier stage 2
-- Uses the second LM358 section as an inverting gain stage referenced to the same 2.5V VREF.
-- Stage 1 output feeds the inverting input through 10k, with 100k feedback for about 10x additional gain.
-- The non-inverting input sits at VREF, so the amplifier can process signals centered around the no-target midpoint.
-- A high-value VREF trim/sensitivity injection at the summing node lets you set the no-target output near VREF before driving the display/audio chain.
-- The "VREF trim -> 100k -> pin 6" path is not the main signal path. It is a small DC correction current into the inverting summing node.
-- Use a trimmer between +5V and GND, with its wiper feeding pin 6 through 100k. When the wiper is near VREF, it adds almost no correction; moving it slightly above or below VREF nudges the Stage 2 output baseline down or up.
-- The 100k series resistor keeps the trim gentle, so it can zero the baseline without overwhelming the real target signal coming through the 10k input resistor.
-
-Why Stage 2 is inverting and trimmed:
-- Stage 2 does not have to be inverting for the detector to work; a non-inverting second gain stage could also amplify the signal.
-- The inverting layout is useful because pin 6 becomes a summing node. The Stage 1 signal, manual VREF trim, and later auto-zero correction can each enter through their own resistor without fighting each other.
-- Stage 1 is kept non-inverting and untrimmed because it is the first low-level gain stage. It should have high input impedance, low loading on the high-pass block, and as little trim noise or wiper scratch as possible.
-- Trimming Stage 1 would work electrically, but any trim noise, contact movement, or offset error there would be amplified by Stage 2.
-- Trimming Stage 2 is gentler: Stage 1 has already lifted the signal, and the 100k trim path only adjusts the baseline after the first clean 10x gain.
-- The trim exists because resistor tolerances, LM358 input offset, CD4046 loop-voltage offset, capacitor leakage, and drift can all move the no-target output away from VREF.
-- Set the trim so no-target Stage 2 output sits near VREF, then let real target events swing above or below that midpoint for the buffer, LM3914, and NE555 paths.
-
-8. Auto-zero integrator
-- Slowly feeds back correction to cancel lingering DC drift.
-- Operates much slower than target events so it recenters baseline without erasing real detections.
-- Feeds the Stage 2 summing node through a large resistor, matching the Stage 2 trim strategy instead of disturbing the high-impedance Stage 1 input.
-
-9. Buffer stage
-- Prevents LED and audio branches from loading the gain chain.
-- Ensures both outputs see the same calibrated detection voltage.
-- If a true near-0V to near-5V output swing is required for the ESP32/LM3914 scaling, use a rail-to-rail part such as TLV9002/MCP6002 for the buffer. An LM358 on 5V is fine for many tests but will not swing fully to the positive rail.
-
-10. LM3914 bargraph block
-- Maps buffered analog voltage to visible LED level.
-- Ref scaling converts detector voltage span into intuitive bar growth.
-
-11. NE555 audio VCO block
-- Converts detection voltage into pitch shift.
-- Gives immediate audible feedback while sweeping.
-
-12. Speaker driver block
-- Provides current gain from 555 output to 8 ohm speaker.
-- Isolates oscillator/PLL domain from speaker load transients.
-
-## AMP Stage 1 Detail (LM358 Single-Supply Op-Amp)
-
-Stage 1 should be single-supply friendly because this detector is built around 5V logic and a battery supply. Use an LM358, LMV358, MCP6002, or TLV9002 section instead of a TL072 for this first gain stage.
-
-Recommended topology:
-
-1. Virtual reference (midpoint)
-- Create VREF = 2.5V from 5V rail using 47k/47k divider.
-- Add 10uF || 100nF from VREF to GND to stabilize the reference.
-
-2. Non-inverting stage around VREF
-- Signal from the drift high-pass node goes directly to op-amp + input.
-- Do not add another 100nF series coupling capacitor here; the 1uF drift-block capacitor is already the intended high-pass element.
-- Use feedback for gain about 10x: Rf=90k, Rg=10k from output to - input to VREF.
-
-3. Output behavior
-- No-target baseline sits near VREF (about 2.5V).
-- Target events swing above/below VREF within op-amp output limits.
-- Feed Stage 2 through coupling or with VREF-aware thresholding so the chain interprets centered signals correctly.
-
-Text schematic (single-supply Stage 1):
-
-```
-5V ---47k---+---47k--- GND
-			|
-		   VREF (2.5V) -- 10uF || 100nF -- GND
-
-From HP block ------------------> (+) op-amp (LM358/MCP6002)
-
-(-) op-amp <--10k-- VREF
-(-) op-amp <--90k-- OUT
-
-OUT --> next stage (centered at VREF)
+```text
+Board 1: power input, +6V regulator, VREF midpoint, 0V distribution
+Board 2: 2N2222 Colpitts oscillator, CD4046B PLL/VCO, loop filter, high-pass zero
+Board 3: first amp, second amp, auto-zero integrator, output buffer
+Board 4: positive/negative LM3914 bargraph display with mirror amplifier and deadband
+Board 5: NE555 audio VCO and speaker/piezo driver
 ```
 
-Why this is better than a TL072 on single supply:
-- TL072 input common-mode and output swing are poor near ground on 5V single supply.
-- LM358-class or rail-to-rail parts behave correctly at 5V single rail and are easier to bias around VREF.
+The detector is centred around a regulated +6V rail. The analogue midpoint reference is:
 
----
+```text
+VREF = +3.0V nominal
+```
 
-## Component List Summary
+No-target detector signal sits close to VREF. Target events move the signal above or below VREF depending on the direction of the PLL frequency error and the inversion through the amplifier chain.
 
-| Stage | Key Part | Value/Notes |
+## Official Datasheet References
+
+Use these manufacturer datasheets as the pinout authority:
+
+| Device | Function in this project | Official source |
 |---|---|---|
-| Search coil | Single search coil | 0.5mH, ~5.5 to 6 ohm DCR |
-| LC oscillator | 2N2222 + C1/C2 | Colpitts with C1=6.8nF, C2=22nF |
-| Oscillator bias | Re/Rc/bias network | Re=1.2k, Rc~4.7k, divider per build |
-| PLL | CD4046B | PC2 detector, VCO centered near ~80.85kHz |
-| PLL loop filter | 10k + 100nF | Error smoothing from pin 13 |
-| Drift block | 1uF + 500k + 1M pot + reset switch | High-pass drift rejection + re-zero around ~0.1Hz |
-| Amp 1 | LM358/LMV358/MCP6002 | Single-supply non-inverting gain ~10x, biased around 2.5V VREF |
-| Amp 2 | LM358/LMV358/MCP6002 | Single-supply inverting gain ~10x around 2.5V VREF + sensitivity trim |
-| Auto-zero | LM358/TLV9002 integrator | Slow baseline recenter feedback around VREF |
-| Buffer | LM358/TLV9002 | Unity output driver for split loads |
-| LED display | LM3914 + 10 LEDs | Bargraph output from buffered signal |
-| Audio VCO | NE555 | Astable, CV pin modulated by detection voltage |
-| Speaker driver | 2N2222 + 8 ohm speaker | Current drive stage for audio output |
-| Supply | 9V battery + 78L05 | 9V analog/audio, 5V logic/indicator |
-
----
-
-## Key Design Notes for the Hobbyist
-
-Why CD4046? Its phase comparator 2 is the better main-loop choice here because it behaves as a phase/frequency detector: it gives a clear correction direction when the Colpitts oscillator and the CD4046 VCO are not yet matched. The filtered pin 13 / pin 9 loop-control voltage is your detector signal. It is approximately linear only over the locked operating region around the no-target frequency; larger shifts, rail limits, loop-filter behavior, and VCO non-linearity need practical calibration.
-
-Coil winding matters. Wind tightly, tape firmly, and varnish the coil. Mechanical vibration of the coil causes false signals (microphonics). This is the #1 source of problems in first builds.
-
-The VREF bias, Stage 2 trim, and zero/reset behavior are critical. You're amplifying a tiny difference on top of a baseline, so the no-target point should sit cleanly near 2.5V before you increase sensitivity.
-
-LM3914 REF HI pot sets what signal level lights all 10 LEDs - adjust it so the last LED just lights when a large coin is nearby. This gives you range sensitivity.
-
-NE555 CV pin - feeding your detection voltage into pin 5 directly controls the oscillation frequency. In air (no metal), set R2 pot so the speaker is silent or barely ticking. As a target approaches, pitch rises - classic VLF metal detector sound. For a small battery build, consider a piezo sounder, a small audio amplifier, or a series-limited speaker driver instead of pulling heavy current directly through an 8 ohm speaker.
-
----
-
-## Next Step (ESP32 Integration)
-
-When you're ready to bring in the ESP32, scale and protect the buffer output before feeding an ADC pin. ESP32 ADC inputs are not 5V tolerant, so map the detector span into the 0–3.3V range with a divider/clamp or an op-amp stage powered from 3.3V. The VCO stage can be replaced by a PWM tone from the ESP32, and the LM3914 can be replaced by a software bar graph on a display. The analog front-end (coil → PLL → amps) stays conceptually identical.
-
----
-
-## User
-can we use a 0.5mH coil? (as we've already made one...) we'll be using an NPN transistor-based colpitt's oscillator
-
-## Assistant
-## Updated Colpitts Oscillator for 0.5mH Coil
-
-Good news - the rest of the circuit stays the same. Only the tank capacitors and the CD4046 VCO tuning components change.
-
-### Resonant Frequency Calculation
-
-For a Colpitts oscillator, the tank frequency uses the series combination of C1 and C2:
-
-f = 1 / (2*pi*sqrt(L*(C1*C2/(C1+C2))))
-
-To keep f ≈ 100kHz with L = 0.5mH, we need Cseries = 5nF.
-
-The simplest solution is equal capacitors:
-
-C1 = C2 = 10nF -> Cseries = 5nF
-
-f = 1 / (2*pi*sqrt(0.5e-3 * 5e-9)) ≈ 100.7 kHz
-
-Equal capacitors also give a 0.5 feedback ratio - ideal for guaranteed start-up.
-
-### NPN Colpitts Oscillator Circuit (2N3904, 9V supply)
-
-Use C1=10nF, C2=10nF, Rc=4.7k, Re=1k, bias divider 100k/22k, and 100pF output coupling to CD4046 pin 14.
-
-### CD4046 VCO Retuning
-
-With Cvco = 1nF:
-- R1 (pin 11): 6.8k (to Vdd)
-- R2 (pin 12): 12k (to GND)
-
-This gives approximately:
-- fmax ≈ 147kHz
-- fmin ≈ 53kHz
-
-### What Changed vs Previous
-
-From 2.5mH design to 0.5mH design:
-- C1/C2 from 1nF to 10nF
-- Cseries from 0.5nF to 5nF
-- CD4046 R1 from ~10k to 6.8k
-- CD4046 R2 from ~47k to 12k
-
-Everything else unchanged.
-
----
-
-## User
-using a dos1102 oscilloscope how do we increase the frequency resolution?
-
-## Assistant
-## Increasing Frequency Resolution on the DOS1102
-
-Core principle:
-
-delta_f = 1 / T_window
-
-Longer capture window gives better frequency resolution.
-
-### Practical methods
-
-1) Widen time window:
-- 100us/div (1ms window) -> ~1kHz resolution at 100kHz signal
-- 500us/div (5ms window) -> ~200Hz resolution
-
-2) Use MEASURE -> Freq function (averages over many cycles)
-
-3) Use FFT mode:
-- Hanning window
-- maximize memory depth if available
-
-4) For PLL DC error output:
-- 50-100ms/div
-- 500mV/div or 1V/div
-- Acquire Average x16/x64
-
-Suggested channels:
-- CH1: Colpitts output
-- CH2: CD4046 VCO output and/or PLL error voltage depending on test
-
----
-
-## User
-should the capacitors C1 and C2 be a different value to give a best Q?
-
-## Assistant
-## Optimising C1/C2 for Best Q
-
-Yes - asymmetrical C1/C2 often improves effective tank Q by reducing transistor loading, as long as startup margin remains healthy.
-
-Maintain Cseries near 5nF for target frequency.
-
-Recommended compromise:
-- C1 = 6.8nF
-- C2 = 18nF
-
-This keeps frequency close to target and can improve effective Q versus equal 10nF/10nF.
-
-More extreme asymmetry can increase Q further but shifts frequency and may complicate tuning.
-
----
-
-## User
-can we use a 6.8nF and a 22nF (due to component availability). we're using 2n2219 npn transistor and a the coil impedance is 6 ohms
-
-## Assistant
-## Revised Design: 6.8nF + 22nF with 2N2219
-
-Calculated series capacitance:
-
-Cseries = (6.8*22)/(6.8+22) = 5.19nF
-
-Frequency with L=0.5mH:
-
-f ≈ 98.8kHz
-
-Coil Q estimate with Rs=6ohm:
-- Q ≈ 52
-- Rp ≈ 16.2k
-
-Startup margin remains strong.
-
-For 2N2219, recommended stiffer bias divider:
-- R1 = 47k
-- R2 = 10k
-- Re = 1k
-- Rc = 4.7k
-
-Important: 2N2219 TO-18 case is collector-connected; avoid accidental shorts.
-
----
-
-## User
-recalculate c1 of 47nf and c2 of 470nf , not going to be used for final product but for some reason the lower values to not oscillate at all
-
-## Assistant
-## Recalculation: C1 = 47nF, C2 = 470nF
-
-Series capacitance:
-
-Cseries = (47*470)/(47+470) = 42.73nF
-
-Frequency with L=0.5mH:
-
-f ≈ 34.4kHz
-
-At this lower frequency, breadboard parasitics are less punishing, so startup may appear easier.
-
-Estimated coil Q with Rs=6ohm at 34.4kHz:
-- Q ≈ 18
-
-This is useful for debugging but not ideal for final sensitivity.
-
-CD4046 retune guidance for this debug frequency:
-- R1 pin 11 ≈ 22k
-- R2 pin 12 ≈ 33k
-- Cvco = 1nF
-
----
-
-## User
-running with the 6.8 and 22nf capacitors, and the coil at 0.5mH and resistance 5.5ohms available we're running at 81.94khz. assuming one standard UK pound coin what sorts of frequency variation should we expect at about 10cm range?
-
-## Assistant
-## Expected Shift at 10cm for a UK £1 Coin (at 81.94kHz)
-
-Given measured operating frequency is 81.94kHz (including parasitic capacitance effects), practical expected shift at 10cm is small.
-
-Order-of-magnitude expectation:
-- Around 15Hz to 50Hz shift at ~10cm depending on orientation and exact coupling.
-
-Rough PLL sensitivity used earlier:
-- ~0.19mV/Hz at CD4046 error output
-
-So at 10cm:
-- 16Hz -> ~3mV at pin 13
-- 33Hz -> ~6mV at pin 13
-
-After x100 amplifier chain:
-- ~0.3V to ~0.6V equivalent signal swing.
-
-Nearer targets (5cm and below) rise rapidly and become much easier to observe.
-
----
-
-## User
-for reference we're achieving good results maching the model with a 2n2222 that is available. compare and contrast the difference with a cd4046 vs a lm565 phase locked loop, dont worry about running the calculations for different materials again
-
-## Assistant
-## CD4046 vs LM565 (for your 2N2222 Colpitts build)
-
-### Big-picture
-- CD4046 is CMOS, low current, flexible detector options (PC1/PC2).
-- LM565 is classic analog PLL, generally higher current and different supply expectations.
-
-### Why CD4046 is strong here
-- PC2 detector is robust for this style of detector and less sensitive to amplitude artifacts.
-- Easier on battery power.
-- Good operating flexibility around your ~82kHz region.
-
-### LM565 tradeoffs
-- Can be attractive in some analog loops, but typically draws more current and is less convenient for low-power battery builds.
-
-Recommendation in this project context: CD4046 remains the better fit.
-
----
-
-## User
-thank you. we seem to be having a coil drift rate of about 1hz every second or so, what could you suggest as a circuitry addition to allow a resettable zero?
-
-## Assistant
-## Resettable Zero for Drift
-
-A practical fix is to separate slow drift from detection events by high-pass behavior and provide a manual reset.
-
-### Option A (recommended for simplicity)
-Add AC-coupling/high-pass between PLL error output and first gain stage:
-- C = 1uF
-- R = 1.5M + trim
-- Add momentary reset switch to discharge the capacitor
-
-This suppresses very slow drift while passing target-induced changes.
-
-### Option B (more advanced)
-Add a slow integrator auto-zero loop feeding offset correction back to amplifier offset node, with reset button to clear integrator capacitor.
-
-### Also reduce drift at source
-- Improve supply decoupling near oscillator and PLL
-- Mechanically stabilize/varnish coil
-- Reduce thermal effects and mechanical movement
-
----
-
-## User
-we'll go with the 2n2222 colpitt's, 6.8nF and 22nF capacitors and R1 of 1.2k-ohm, and a CD4046 PLL with integrator. please remap the circuit block diagram with the LED bargraph displays and astable NE555 chip
-
-## Assistant
-## Remapped System (Selected Architecture)
-
-Chosen chain:
-- 2N2222 Colpitts
-- C1 = 6.8nF
-- C2 = 22nF
-- Re = 1.2k
-- CD4046 PLL
-- loop filter + high-pass drift block
-- gain stage(s)
-- slow auto-zero integrator
-- buffer split to:
-	- LM3914 LED bargraph
-	- NE555 control-voltage audio tone path
-
-Signal flow summary:
-
-1) Coil + Colpitts oscillator (~82kHz measured)
-2) CD4046 phase comparison and loop filtering
-3) Drift management (high-pass / zero reset)
-4) Amplification and thresholding
-5) Integrator-based zero stabilization
-6) Buffer output to LM3914 and NE555
-7) 555 output drives transistor + speaker
-
----
-
-## User
-using the CD4046B, what are sensible normal series resistor and capacitor values to best serve our running frequency 80.85khz?
-
-## Assistant
-## CD4046B Sensible Values for ~80.85kHz
-
-Practical, common-value starting point:
-
-- Timing capacitor (pins 6-7): 1nF (NP0/C0G preferred)
-- R1 (pin 11 to Vdd): 12k
-- R2 (pin 12 to GND): 22k
-
-This set has already matched your measured operating region reasonably well.
-
-If you want tighter centering, include a small trim option:
-- Replace R1 with 10k fixed + 5k trimmer in series
-
-General advice:
-- Use stable capacitor dielectric (NP0/C0G) for VCO timing capacitor
-- Keep wiring short around pins 6, 7, 11, 12
-- Decouple CD4046 supply with 100nF close to IC pins
-
----
-
-## User
-plot a graph of PLL voltage output vs colpitts driver frequency for a variety of different materials assuming the size of £1 coin
-
-## Assistant
-Provided a modeled comparison table and a textual plot concept:
-
-- X-axis: oscillator frequency shift (delta f)
-- Y-axis: PLL error voltage (pin 13)
-- Different materials represented as points/curves with different expected shift magnitudes
-- Non-ferrous materials generally show positive shift direction in the chosen model; ferromagnetic behavior can show opposite polarity depending on implementation and reference.
-
-The chart discussion was framed as approximate modeling guidance, not a substitute for measured calibration on the built coil.
-
----
-
-## User
-for reference we're achieving good results maching the model with a 2n2222 that is available. compare and contrast the difference with a cd4046 vs a lm565 phase locked loop, dont worry about running the calculations for different materials again
-
-## Assistant
-(See earlier CD4046 vs LM565 comparison section.)
-
----
-
-## User
-thank you. we seem to be having a coil drift rate of about 1hz every second or so, what could you suggest as a circuitry addition to allow a resettable zero?
-
-## Assistant
-(See earlier resettable-zero section.)
-
----
-
-## User
-we'll go with the 2n2222 colpitt's, 6.8nF and 22nF capacitors and R1 of 1.2k-ohm, and a CD4046 PLL with integrator. please remap the circuit block diagram with the LED bargraph displays and astable NE555 chip
-
-## Assistant
-(See earlier remapped architecture section.)
-
----
-
-## User
-using the CD4046B, what are sensible normal series resistor and capacitor values to best serve our running frequency 80.85khz?
-
-## Assistant
-(See earlier CD4046B sensible values section.)
-
----
-
-## User
-output all of this chat into a readme file
-
-## Assistant
-Done. This README now contains the full chat transcript content in one place.
-
-## User
-can the PLL output a signal to enable an LED to light when in sync?
-
-## Codex
-Yes. The CD4046B can give you a lock/sync indicator, but it is usually best made from the PLL’s phase/error activity, not just the DC output level.
-
-CD4046 phase comparator output
+| L7806 / L78 series | +6V regulator | STMicroelectronics L78 datasheet: https://www.st.com/resource/en/datasheet/l78.pdf |
+| CD4046B | PLL, phase comparators, VCO | Texas Instruments CD4046B datasheet: https://www.ti.com/lit/ds/symlink/cd4046b.pdf |
+| LM358 / LM358B | Dual single-supply op-amp | Texas Instruments LM358 datasheet: https://www.ti.com/lit/ds/symlink/lm358.pdf |
+| LM3914 | Linear LED bargraph driver | Texas Instruments LM3914 datasheet: https://www.ti.com/lit/ds/symlink/lm3914.pdf |
+| NE555 / LM555 | Audio astable VCO | Texas Instruments NE555/LM555 datasheet: https://www.ti.com/lit/ds/symlink/ne555.pdf |
+| P2N2222A / 2N2222A family | NPN oscillator and speaker driver transistor | onsemi product page: https://www.onsemi.com/products/discrete-power-modules/general-purpose-and-low-vcesat-transistors/p2n2222a |
+
+Important package note: transistor pinouts vary between 2N2222, PN2222, P2N2222A and metal-can TO-18 parts. Check the exact device in your hand before soldering.
+
+## System Logic Flow
+
+```text
+Search coil inductance/loss changes
         |
-     RC smoothing
+        v
+2N2222 Colpitts oscillator frequency shifts
         |
- comparator / transistor threshold
+        v
+CD4046B compares Colpitts oscillator against internal VCO feedback
         |
-      LED
+        v
+PLL loop filter turns phase pulses into a slow control/error voltage
+        |
+        v
+High-pass drift block removes very slow coil drift and can be reset to VREF
+        |
+        v
+Two LM358 gain stages amplify changes around VREF
+        |
+        v
+Auto-zero integrator slowly recentres baseline
+        |
+        v
+Buffer drives display and audio boards
+        |
+        +--> dual LM3914 display: above/below VREF
+        |
+        +--> NE555 audio VCO: pitch changes with detection voltage
+```
 
+## Edge Connector Convention
 
-When the PLL is locked, the phase comparator pulses become small/narrow and the filtered “error activity” settles. When it is unlocked, the phase comparator output has larger or more active pulses. A comparator can detect that settled condition and switch an LED on.
-For your build, a practical approach is:
-Use PC2 output / error pulse output from the CD4046B.
-Feed it through an RC low-pass, for example 100k + 1uF as a starting point.
-Compare that smoothed voltage against a trim-set reference using an LM358 or LM393.
-Drive an LED from the comparator output through a resistor.
-Important caveat: the CD4046B does not always provide a perfect dedicated “LOCK” pin, depending on the exact manufacturer/version. Some 4046-family parts include lock-detect features, but the plain CD4046B usually expects you to build the lock detector externally.
+Use keyed edge connectors if possible. Every board should carry the same power/control bus on one edge, then add board-specific signal pins as needed.
 
-This would be very useful during setup: tune the CD4046 VCO center frequency until the lock LED comes on steadily around your no-target oscillator frequency, around 80.85-81.94 kHz in your notes.
+Suggested global bus pins:
 
-10 Hz  -> ~1.9 mV before gain
-50 Hz  -> ~9.5 mV before gain
-100 Hz -> ~19 mV before gain
+| Pin | Net | Direction | Notes |
+|---|---|---|---|
+| A1 | +6V_REG | Board 1 -> all boards | Main regulated rail |
+| A2 | VREF_3V | Board 1 -> boards 2, 3, 4, 5 | Buffered midpoint reference |
+| A3 | 0V_A | Board 1 -> all boards | Analogue/signal ground |
+| A4 | 0V_PWR | Board 1 -> boards 4, 5 | LED/audio return; join to 0V_A at Board 1 star point |
+| A5 | ZERO_SW | Front panel -> boards 2, 3, 5 | Active when ZERO button is pressed |
+| A6 | BLANK | Board 1 or 5 -> boards 4, 5 | Optional output mute after zero |
+| A7 | VDET | Board 3 -> boards 4, 5 | Buffered detector voltage centred on VREF |
+| A8 | HP_SIG | Board 2 -> board 3 | High-pass filtered PLL signal |
+| A9 | PLL_CTRL_TP | Board 2 test output | CD4046 loop/control voltage before high-pass |
+| A10 | 0V_SHIELD | Optional | Cable/shield/drain connection; bond at one point only |
+
+For adjacent board-to-board links, use only the nets needed by that pair, but keep pin numbering consistent. Put 100nF decoupling from +6V_REG to 0V_A on every board at the connector entry.
+
+## Board 1 - Power, +6V Regulation and VREF
+
+Purpose:
+
+```text
+9V battery/input -> protected and smoothed +6V rail -> buffered +3V VREF
+```
+
+Use an L7806-class regulator, not a tiny 78L06, if the LED bargraphs are used in bar mode or if an 8 ohm speaker is driven. With a 9V battery and +6V output, heat is approximately:
+
+```text
+P_REG = (9V - 6V) x load current
+```
+
+At 150mA this is about 0.45W, so a TO-220 regulator is sensible.
+
+### Board 1 Logic Diagram
+
+```text
+9V_IN
+  |
+  +-- power switch -- reverse protection diode or P-MOSFET -- F1/polyfuse
+                                                      |
+                                                      v
+                                                L7806 regulator
+                                                      |
+                                            +6V_REG smoothed rail
+                                                      |
+                                                      +--> edge connector +6V_REG
+                                                      |
+                                           10k / 10k divider
+                                                      |
+                                                VREF raw 3.0V
+                                                      |
+                                                LM358 buffer
+                                                      |
+                                                VREF_3V output
+```
+
+### L7806 Pinout
+
+For the common TO-220 L7806 package, front face toward you and leads downward:
+
+| Pin | Function | Connection |
+|---|---|---|
+| 1 | INPUT | protected 9V input |
+| 2 | GND | 0V star point |
+| 3 | OUTPUT | +6V_REG |
+
+Always verify the package drawing for the exact regulator variant.
+
+### LM358 VREF Buffer Pinout
+
+Use one half of an LM358 as a voltage follower for VREF.
+
+| Pin | Function | Board 1 connection |
+|---|---|---|
+| 1 | OUT1 | VREF_3V buffered output |
+| 2 | IN1- | connect to pin 1 |
+| 3 | IN1+ | raw VREF divider midpoint |
+| 4 | V- | 0V_A |
+| 5 | IN2+ | tie to 0V_A if unused |
+| 6 | IN2- | tie to pin 7 if unused |
+| 7 | OUT2 | unused spare op-amp output |
+| 8 | V+ | +6V_REG |
+
+### Board 1 Components
+
+| Ref | Value / part | Notes |
+|---|---|---|
+| J1 | 9V battery clip or DC input | observe polarity |
+| SW1 | SPST power switch | in series with +9V |
+| F1 | 250mA to 500mA polyfuse | optional but recommended |
+| D1 | 1N5819 Schottky diode | simple reverse protection; P-MOSFET ideal diode is better |
+| U1 | L7806CV or equivalent | +6V regulator, TO-220 preferred |
+| C1 | 0.33uF ceramic/film | regulator input, close to U1 |
+| C2 | 100uF electrolytic | bulk input smoothing |
+| C3 | 0.1uF ceramic | regulator output, close to U1 |
+| C4 | 220uF electrolytic | +6V rail smoothing |
+| R1 | 10k | VREF divider top |
+| R2 | 10k | VREF divider bottom |
+| C5 | 10uF electrolytic | raw VREF smoothing |
+| C6 | 100nF ceramic | raw VREF HF bypass |
+| U2A | LM358 half | VREF buffer |
+| C7 | 100nF ceramic | LM358 supply bypass |
+| LED1 | power LED | optional |
+| R3 | 2.2k to 4.7k | power LED resistor |
+
+### Board 1 Edge Outputs
+
+| Net | Goes to |
+|---|---|
+| +6V_REG | boards 2, 3, 4, 5 |
+| VREF_3V | boards 2, 3, 4, 5 |
+| 0V_A | boards 2, 3, 4, 5 |
+| 0V_PWR | boards 4 and 5 high-current returns |
+| ZERO_SW | boards 2, 3, 5 if the button is wired on the power/front-panel board |
+| BLANK | boards 4 and 5 if the blanking timer is placed on Board 1 |
+
+## Board 2 - Oscillator, CD4046B PLL/VCO and High-Pass Zero
+
+Purpose:
+
+```text
+coil -> Colpitts oscillator -> CD4046B PLL -> loop filter -> high-pass drift block -> HP_SIG
+```
+
+This board should be physically quiet: keep the coil/tank wiring short, keep LED/audio currents off this board, and use a local ground return back to Board 1.
+
+### Board 2 Logic Diagram
+
+```text
+0.5mH search coil + C1/C2 tank
+        |
+        v
+2N2222 Colpitts oscillator around 80kHz to 82kHz
+        |
+        +-- small coupling capacitor / limiter --> CD4046B pin 14 SIG IN
+
+CD4046B pin 4 VCO OUT ---------------------> pin 3 COMP IN
+
+CD4046B pin 13 PC2 OUT -> 10k -> PLL_CTRL node -> CD4046B pin 9 VCO IN
+                                      |
+                                    100nF
+                                      |
+                                     0V
+
+PLL_CTRL -> 1uF series capacitor -> HP node -> HP_SIG to Board 3
+                                      |
+                           500k + 1M trim to VREF_3V
+                                      |
+                          ZERO pole A shorts HP node to VREF_3V
+```
+
+### CD4046B Pinout and Wiring
+
+TI CD4046B uses VDD on pin 16 and VSS on pin 8. The timing resistors on pins 11 and 12 go to VSS/0V in the TI pinout.
+
+| Pin | Function | Board 2 connection |
+|---|---|---|
+| 1 | Phase pulses | optional lock/activity test point |
+| 2 | Phase comparator I output | unused; leave open unless testing PC1 |
+| 3 | Comparator input | connect to pin 4 VCO OUT |
+| 4 | VCO output | feedback to pin 3; optional frequency test point |
+| 5 | Inhibit | tie to 0V_A for normal operation |
+| 6 | C1 timing capacitor terminal | Cvco 1nF to pin 7 |
+| 7 | C2 timing capacitor terminal | Cvco 1nF to pin 6 |
+| 8 | VSS | 0V_A |
+| 9 | VCO input | PLL_CTRL loop-control node |
+| 10 | Demodulator/source follower output | optional buffered PLL output test point; leave unloaded |
+| 11 | R1 timing resistor | 10k fixed + 5k trim to 0V_A, starting point |
+| 12 | R2 timing resistor | 22k to 0V_A, starting point |
+| 13 | Phase comparator II output | through 10k to PLL_CTRL |
+| 14 | Signal input | oscillator signal input |
+| 15 | Zener | unused; leave open |
+| 16 | VDD | +6V_REG |
+
+### Colpitts Oscillator Components
+
+| Ref | Value / part | Notes |
+|---|---|---|
+| Q1 | 2N2222 / PN2222 / P2N2222A NPN | verify pinout for actual package |
+| L1 | 0.5mH search coil | about 5.5 to 6 ohm DC resistance |
+| C8 | 6.8nF C0G/film | Colpitts tank capacitor |
+| C9 | 22nF C0G/film | Colpitts tank capacitor |
+| RC | 4.7k | collector resistor |
+| RE | 1.2k | emitter resistor |
+| R4 | 47k | base bias top to +6V_REG |
+| R5 | 10k | base bias bottom to 0V_A |
+| C10 | 100nF | base bias bypass if required |
+| C11 | 47pF to 220pF | oscillator coupling into CD4046 pin 14 |
+| R6 | 10k to 100k | optional input limiting/bias resistor at CD4046 pin 14 |
+
+The previous measured build ran around 81.94kHz with the 0.5mH coil, 6.8nF and 22nF tank capacitors. Use the oscilloscope to tune the CD4046 VCO close to the no-target oscillator frequency before judging sensitivity.
+
+### PLL and High-Pass Components
+
+| Ref | Value / part | Notes |
+|---|---|---|
+| U3 | CD4046B | PLL and VCO |
+| C12 | 1nF C0G | CD4046 VCO timing capacitor, pins 6-7 |
+| R7 | 10k + 5k trim | CD4046 pin 11 to 0V_A |
+| R8 | 22k | CD4046 pin 12 to 0V_A |
+| R9 | 10k | PC2 output pin 13 to PLL_CTRL |
+| C13 | 100nF film/ceramic | PLL_CTRL to 0V_A loop filter |
+| C14 | 1uF film or low-leakage electrolytic | high-pass series capacitor |
+| R10 | 500k | high-pass bias to VREF |
+| RV1 | 1M pot/trimmer | high-pass drift/sensitivity time constant |
+| SW_ZERO_A | N.O. switch pole | HP node to VREF_3V |
+| C15 | 100nF | CD4046 local supply decoupling |
+| C16 | 10uF | local +6V bulk capacitor |
+
+High-pass cutoff estimate:
+
+```text
+fc = 1 / (2 x pi x C14 x Rbias)
+
+With C14 = 1uF and Rbias about 1.5Mohm:
+fc about 0.1Hz
+```
+
+### Board 2 Edge Connections
+
+| Net | Direction | Notes |
+|---|---|---|
+| +6V_REG | in | from Board 1 |
+| VREF_3V | in | biases high-pass reset point |
+| 0V_A | in | from Board 1 |
+| ZERO_SW | in | drives isolated zero pole/contact |
+| HP_SIG | out | to Board 3 amp input |
+| PLL_CTRL_TP | out/test | useful for scope checks |
+
+## Board 3 - Amplifiers, Auto-Zero Integrator and Buffer
+
+Purpose:
+
+```text
+HP_SIG -> 10x non-inverting amp -> 10x inverting amp -> buffer -> VDET
+                         ^                 |
+                         |                 v
+                         +------- slow auto-zero correction
+```
+
+This board is the main low-level analogue board. Keep it away from the LED and speaker wiring.
+
+### Board 3 Logic Diagram
+
+```text
+HP_SIG from Board 2
+  |
+  v
+U4A LM358 non-inverting gain around VREF
+  gain = 1 + 90k/10k = 10
+  |
+  v
+U4B LM358 inverting gain around VREF
+  gain = -100k/10k = -10
+  summing node also accepts trim and auto-zero correction
+  |
+  +-----------------> U5B buffer -> VDET to boards 4 and 5
+  |
+  v
+U5A slow integrator compares Stage 2 output to VREF
+  |
+  +-- 1M feedback correction into U4B summing node
+
+ZERO pole B shorts/clears integrator capacitor
+```
+
+### LM358 Pinout
+
+| Pin | Function |
+|---|---|
+| 1 | op-amp A output |
+| 2 | op-amp A inverting input |
+| 3 | op-amp A non-inverting input |
+| 4 | V- / 0V |
+| 5 | op-amp B non-inverting input |
+| 6 | op-amp B inverting input |
+| 7 | op-amp B output |
+| 8 | V+ |
+
+### U4 LM358 Wiring - Gain Stages
+
+| Pin | Connection |
+|---|---|
+| U4 pin 1 | Stage 1 output |
+| U4 pin 2 | Stage 1 inverting node |
+| U4 pin 3 | HP_SIG from Board 2 |
+| U4 pin 4 | 0V_A |
+| U4 pin 5 | VREF_3V |
+| U4 pin 6 | Stage 2 summing node |
+| U4 pin 7 | Stage 2 output |
+| U4 pin 8 | +6V_REG |
+
+Stage 1:
+
+```text
+HP_SIG ------------------------ U4 pin 3
+U4 pin 2 -- 10k -- VREF_3V
+U4 pin 2 -- 90k -- U4 pin 1
+```
+
+Stage 2:
+
+```text
+U4 pin 1 -- 10k -- U4 pin 6
+U4 pin 7 --100k -- U4 pin 6
+U4 pin 5 --------- VREF_3V
+```
+
+Trim injection:
+
+```text
++6V_REG -- 100k trim pot -- 0V_A
+wiper -- 100k -- U4 pin 6
+```
+
+Set the trim so no-target Stage 2 output is close to VREF_3V before raising sensitivity.
+
+### U5 LM358 Wiring - Integrator and Buffer
+
+| Pin | Connection |
+|---|---|
+| U5 pin 1 | integrator output |
+| U5 pin 2 | integrator inverting input |
+| U5 pin 3 | VREF_3V |
+| U5 pin 4 | 0V_A |
+| U5 pin 5 | Stage 2 output from U4 pin 7 |
+| U5 pin 6 | buffer inverting input, tied to U5 pin 7 |
+| U5 pin 7 | VDET buffered output |
+| U5 pin 8 | +6V_REG |
+
+Integrator:
+
+```text
+Stage 2 output -- 1M -- U5 pin 2
+U5 pin 1 -------- 10uF -------- U5 pin 2
+U5 pin 3 ---------------------- VREF_3V
+U5 pin 1 -- 1M -- U4 pin 6 summing node
+```
+
+Use a non-polar film capacitor for the integrator if practical. If using electrolytic, test polarity during operation before final build.
+
+Buffer:
+
+```text
+U4 pin 7 Stage 2 output -> U5 pin 5
+U5 pin 6 tied to U5 pin 7
+U5 pin 7 = VDET output
+```
+
+### Board 3 Components
+
+| Ref | Value / part | Notes |
+|---|---|---|
+| U4 | LM358 | Stage 1 and Stage 2 |
+| U5 | LM358 or rail-to-rail dual op-amp | integrator and buffer |
+| R11 | 10k | Stage 1 gain to VREF |
+| R12 | 90k | Stage 1 feedback |
+| R13 | 10k | Stage 2 input resistor |
+| R14 | 100k | Stage 2 feedback |
+| RV2 | 100k trim | manual baseline trim between +6V and 0V |
+| R15 | 100k | trim wiper injection resistor |
+| R16 | 1M | integrator input resistor |
+| C17 | 10uF | integrator capacitor |
+| R17 | 1M | integrator correction into Stage 2 summing node |
+| SW_ZERO_B | N.O. switch pole | clears integrator capacitor |
+| R18 | 100 ohm to 1k | VDET output isolation resistor |
+| C18, C19 | 100nF each | one per LM358 package |
+| C20 | 10uF | local +6V bulk capacitor |
+
+### Board 3 Edge Connections
+
+| Net | Direction | Notes |
+|---|---|---|
+| +6V_REG | in | from Board 1 |
+| VREF_3V | in | all amplifier references |
+| 0V_A | in | analogue ground |
+| ZERO_SW | in | integrator reset pole |
+| HP_SIG | in | from Board 2 |
+| VDET | out | to Board 4 and Board 5 |
+
+## Board 4 - Positive/Negative LM3914 Bargraph Display
+
+Purpose:
+
+```text
+VDET -> positive bargraph
+VDET -> mirror amplifier -> negative bargraph
+VREF + deadband sets zero gap
+```
+
+Board 4 is intentionally separate because LED currents can create ground bounce. Return LED current to 0V_PWR and join it to 0V_A only at the Board 1 star point.
+
+### Board 4 Logic Diagram
+
+```text
+VDET from Board 3
+   |
+   +-- 1k -----------------------> U7 LM3914 pin 5
+   |                                positive display
+   |
+   +-- U6A mirror around VREF ----> U8 LM3914 pin 5
+                                    negative display
+
+VDB = VREF + deadband ------------> U7 pin 4 and U8 pin 4
+VFS = VREF + full-scale span -----> U7 pin 6 and U8 pin 6
+```
+
+Signal convention:
+
+```text
+VREF = 3.00V no-target
+VDB  = 3.10V starting deadband
+VFS  = 4.20V starting full-scale reference
+
+VDET above 3.10V lights U7.
+VDET below 2.90V makes the mirror signal rise above 3.10V and lights U8.
+```
+
+Mirror amplifier:
+
+```text
+VMIRROR = (2 x VREF) - VDET
+
+VDET 2.80V -> VMIRROR 3.20V
+VDET 3.00V -> VMIRROR 3.00V
+VDET 3.20V -> VMIRROR 2.80V
+```
+
+### U6 / U10 LM358 Display Amplifiers
+
+Use U6A as the signal mirror amplifier. Use U6B and U10A as low-impedance buffers for the LM3914 reference nodes. This prevents the two LM3914 internal divider strings from pulling the deadband and full-scale trimmers away from their set voltages.
+
+| Pin | Connection |
+|---|---|
+| 1 | VMIRROR output |
+| 2 | inverting input |
+| 3 | VREF_3V |
+| 4 | 0V_A |
+| 5 | VDB trim wiper |
+| 6 | tie to pin 7 |
+| 7 | VDB buffered output |
+| 8 | +6V_REG |
+
+Mirror wiring:
+
+```text
+VDET -- 100k -- U6 pin 2
+U6 pin 1 -- 100k -- U6 pin 2
+U6 pin 3 ---------- VREF_3V
+U6 pin 1 ---------- VMIRROR
+```
+
+Reference buffer wiring:
+
+```text
+U6 pin 5  <--- VDB trim wiper
+U6 pin 6  <--- tie to U6 pin 7
+U6 pin 7  ---> VDB buffered output to both LM3914 pin 4 RLO pins
+
+U10 pin 3 <--- VFS trim wiper
+U10 pin 2 <--- tie to U10 pin 1
+U10 pin 1 ---> VFS buffered output to both LM3914 pin 6 RHI pins
+
+U10 pin 4 ---> 0V_A
+U10 pin 8 ---> +6V_REG
+Unused U10B: pin 5 to 0V_A, pin 6 tied to pin 7
+```
+
+### LM3914 PDIP Pinout
+
+The LM3914 18-pin PDIP pinout, top view:
+
+| Pin | Function | Board 4 connection |
+|---|---|---|
+| 1 | LED 1 output | LED1 cathode |
+| 2 | V- / GND | 0V_PWR near LED return; reference back to 0V_A star |
+| 3 | V+ | +6V_REG |
+| 4 | RLO, divider low end | VDB, about 3.10V |
+| 5 | Signal input | U7: VDET; U8: VMIRROR |
+| 6 | RHI, divider high end | VFS, about 4.20V |
+| 7 | REF OUT | RSET to pin 8 |
+| 8 | REF ADJ | 0V via RSET lower end |
+| 9 | Mode select | tie to pin 3 for bar mode; leave open for dot mode |
+| 10 | LED 10 output | LED10 cathode |
+| 11 | LED 9 output | LED9 cathode |
+| 12 | LED 8 output | LED8 cathode |
+| 13 | LED 7 output | LED7 cathode |
+| 14 | LED 6 output | LED6 cathode |
+| 15 | LED 5 output | LED5 cathode |
+| 16 | LED 4 output | LED4 cathode |
+| 17 | LED 3 output | LED3 cathode |
+| 18 | LED 2 output | LED2 cathode |
+
+LED wiring:
+
+```text
++6V_REG LED rail -> LED anodes
+LED cathodes ----> LM3914 output pins
+```
+
+The LM3914 outputs are current-regulated sinks. Individual LED resistors are not normally required.
+
+### Deadband and Scale References
+
+Create two buffered reference voltages:
+
+```text
+VDB = VREF + deadband = about 3.10V
+VFS = VREF + full-scale span = about 4.20V
+```
+
+Simple prototype reference network:
+
+```text
++6V_REG -- 10k trim -- VREF_3V
+             |
+             +-- wiper buffered as VDB, adjust 3.05V to 3.25V
+
++6V_REG -- 20k trim -- VREF_3V
+             |
+             +-- wiper buffered as VFS, adjust 3.5V to 4.4V
+```
+
+Start with VDB = 3.10V and VFS = 4.20V.
+
+```text
+Each LED step = (VFS - VDB) / 10
+With 3.10V to 4.20V, each step is about 110mV.
+```
+
+Increase VDB if the display flickers around zero. Lower VFS if the display barely moves; raise VFS if it saturates too easily.
+
+### LM3914 LED Current Setting
+
+For each LM3914:
+
+```text
+pin 7 REF OUT -- RSET -- pin 8 REF ADJ
+pin 8 REF ADJ ---------- 0V
+```
+
+Starting values:
+
+| RSET | Approx LED current | Use |
+|---|---|---|
+| 4.7k | about 2.7mA | recommended for battery/bar mode |
+| 3.3k | about 3.8mA | brighter |
+| 2.2k | about 5.7mA | bright, higher current |
+
+In bar mode, two fully lit LM3914 displays can draw a lot of current. Dot mode is much friendlier to a 9V battery.
+
+### Board 4 Components
+
+| Ref | Value / part | Notes |
+|---|---|---|
+| U6 | LM358 | mirror amplifier and VDB buffer |
+| U10 | LM358 | VFS buffer; spare half available |
+| U7 | LM3914 | positive display |
+| U8 | LM3914 | negative display |
+| R19, R20 | 100k | mirror amplifier input/feedback |
+| R21, R22 | 1k | series input resistors to LM3914 pin 5 |
+| RV3 | 10k trim | VDB deadband setting |
+| RV4 | 20k trim | VFS full-scale setting |
+| R23, R24 | 4.7k | LM3914 LED current set, one per LM3914 |
+| C21, C22, C23, C30 | 100nF | local bypass per IC |
+| C24 | 10uF | local +6V display bulk |
+| C25 | 2.2uF to 10uF | LED anode rail damping |
+| LED1-LED20 | LEDs | arrange negative side, centre gap, positive side |
+
+Suggested physical LED order:
+
+```text
+negative side                 deadband                 positive side
+U8 LED10 ... U8 LED1          no LEDs                  U7 LED1 ... U7 LED10
+```
+
+Because Stage 2 is inverting, verify final polarity during calibration before labelling the two sides "higher frequency" and "lower frequency".
+
+### Board 4 Edge Connections
+
+| Net | Direction | Notes |
+|---|---|---|
+| +6V_REG | in | LED and IC supply |
+| VREF_3V | in | mirror/reference centre |
+| 0V_A | in | signal reference |
+| 0V_PWR | in | LED current return |
+| VDET | in | from Board 3 |
+| BLANK | in | optional LED blanking control |
+
+## Board 5 - Audio Output Stage
+
+Purpose:
+
+```text
+VDET -> NE555 control voltage -> variable tone -> transistor driver -> speaker/piezo
+```
+
+For first tests, a piezo sounder or high-impedance earpiece is kinder to the battery and regulator than an 8 ohm speaker. If using an 8 ohm speaker, keep the driver current pulses off the analogue ground.
+
+### Board 5 Logic Diagram
+
+```text
+VDET from Board 3 -> scaling/limit resistor -> NE555 pin 5 CONTROL
+
+NE555 astable:
+  pins 2 and 6 tied together
+  timing capacitor from pins 2/6 to 0V
+  RA from +6V to pin 7
+  RB from pin 7 to pins 2/6
+
+pin 3 output -> base resistor -> 2N2222 low-side driver -> speaker/piezo
+
+BLANK or ZERO reset -> transistor pulls NE555 pin 4 RESET low briefly
+```
+
+### NE555 Pinout and Wiring
+
+| Pin | Function | Board 5 connection |
+|---|---|---|
+| 1 | GND | 0V_PWR |
+| 2 | TRIG | tie to pin 6 |
+| 3 | OUT | to speaker driver base resistor |
+| 4 | RESET | 10k pull-up to +6V_REG; optional blanking transistor pulls low |
+| 5 | CONTROL | VDET through 10k; 10nF to 0V optional |
+| 6 | THRESH | tie to pin 2 |
+| 7 | DISCH | RA/RB timing node |
+| 8 | VCC | +6V_REG |
+
+Astable timing:
+
+```text
++6V_REG -- RA 1k -- pin 7
+pin 7 -- RB 10k pot + 2.2k fixed -- pins 2/6
+pins 2/6 -- Ctiming 10nF -- 0V_PWR
+pin 5 CONTROL -- 10k -- VDET
+pin 5 CONTROL -- 10nF -- 0V_PWR if the tone is jittery
+```
+
+### Speaker Driver
+
+Low-side NPN driver:
+
+```text
+NE555 pin 3 -- 1k -- base of Q2 2N2222
+Q2 emitter -------- 0V_PWR
+Q2 collector ------ speaker negative
+speaker positive -- +6V_REG
+```
+
+For an inductive speaker, add a diode across the speaker:
+
+```text
+diode cathode -> +6V_REG
+diode anode   -> Q2 collector
+```
+
+A small series resistor, 22 ohm to 100 ohm, can reduce current and harshness with low-impedance speakers.
+
+### Output Blanking Delay
+
+Blanking should mute outputs without disturbing the PLL or amplifier baseline.
+
+```text
+ZERO_SW pressed -> charges Cblank
+Cblank discharges through Rblank
+BLANK high -> pulls NE555 RESET low and optionally blanks LM3914 LEDs
+```
+
+Starting circuit:
+
+```text
++6V_REG -- diode -- BLANK node
+ZERO_SW -------------+
+                     |
+                   Cblank 10uF
+                     |
+                    0V
+
+BLANK node -- 100k -- 0V
+```
+
+Use an NPN transistor to pull NE555 pin 4 low while BLANK is high:
+
+```text
+BLANK -- 47k -- base Q3
+Q3 emitter ---- 0V_PWR
+Q3 collector -- NE555 pin 4 RESET
+NE555 pin 4 --- 10k --- +6V_REG
+```
+
+Approximate blank time:
+
+```text
+t about Rblank x Cblank = 100k x 10uF = about 1 second
+```
+
+### Board 5 Components
+
+| Ref | Value / part | Notes |
+|---|---|---|
+| U9 | NE555 or LM555 | audio astable |
+| RA | 1k | timing resistor |
+| RB | 10k pot + 2.2k fixed | pitch range setting |
+| C26 | 10nF | timing capacitor |
+| R25 | 10k | VDET into pin 5 CONTROL |
+| C27 | 10nF | optional pin 5 bypass |
+| R26 | 10k | RESET pull-up |
+| Q2 | 2N2222 / PN2222 / P2N2222A | speaker driver |
+| R27 | 1k | base resistor |
+| SPK1 | piezo or 8 ohm speaker | piezo preferred for battery tests |
+| D2 | 1N4148 or 1N5819 | flyback/clamp for magnetic speaker |
+| R28 | 22 ohm to 100 ohm | optional speaker current limiting |
+| Q3 | 2N2222 | blanking reset transistor |
+| R29 | 47k | BLANK to Q3 base |
+| C28 | 100nF | NE555 supply bypass |
+| C29 | 10uF | local +6V bulk |
+
+### Board 5 Edge Connections
+
+| Net | Direction | Notes |
+|---|---|---|
+| +6V_REG | in | NE555 and speaker supply |
+| 0V_PWR | in | speaker current return |
+| 0V_A | in | optional signal reference; join locally through careful layout only |
+| VDET | in | from Board 3 |
+| BLANK | in | mutes audio after zero |
+| ZERO_SW | in | if blanking timer is placed on Board 5 |
+
+## Between-Board Connection Summary
+
+### Board 1 to Board 2
+
+| Net | Purpose |
+|---|---|
+| +6V_REG | CD4046B and oscillator supply |
+| VREF_3V | high-pass bias/reset reference |
+| 0V_A | oscillator/PLL ground |
+| ZERO_SW | high-pass zero command |
+| PLL_CTRL_TP | optional return test point to front panel |
+
+### Board 2 to Board 3
+
+| Net | Purpose |
+|---|---|
+| HP_SIG | high-pass filtered PLL signal |
+| +6V_REG | amp board supply, if daisy-chained |
+| VREF_3V | amplifier reference |
+| 0V_A | analogue ground |
+| ZERO_SW | integrator zero command |
+
+### Board 3 to Board 4
+
+| Net | Purpose |
+|---|---|
+| VDET | display signal centred on VREF |
+| +6V_REG | display supply |
+| VREF_3V | display centre/mirror reference |
+| 0V_A | signal reference |
+| 0V_PWR | LED current return |
+| BLANK | optional display mute |
+
+### Board 3 to Board 5
+
+| Net | Purpose |
+|---|---|
+| VDET | audio pitch control voltage |
+| +6V_REG | NE555 and driver supply |
+| 0V_PWR | audio current return |
+| BLANK | audio mute after zero |
+
+## Zero Button Wiring
+
+Use one physical ZERO button, but keep the reset functions electrically isolated. A 3-pole normally-open momentary switch is ideal:
+
+| Pole | Action |
+|---|---|
+| A | Board 2 HP node to VREF_3V |
+| B | Board 3 integrator capacitor reset |
+| C | Board 5 or Board 1 blanking timer trigger |
+
+Do not use one single-pole switch to tie the high-pass node and integrator capacitor together. They should reset at the same time mechanically, not become the same electrical node.
+
+Press ZERO only with the coil still and away from metal. The blanking delay hides the visible/audible reset transient; it does not make a moving or target-present zero calibration meaningful.
+
+## Test Points
+
+Recommended test points on pin headers:
+
+| Test point | Board | Expected signal |
+|---|---|---|
+| TP1 +6V_REG | 1 | stable +6V |
+| TP2 VREF_3V | 1 | stable +3V |
+| TP3 OSC_OUT | 2 | about 80kHz to 82kHz oscillator waveform |
+| TP4 CD4046_VCO_OUT | 2 | square wave from CD4046 pin 4 |
+| TP5 PLL_CTRL | 2 | slow PLL control voltage |
+| TP6 HP_SIG | 2/3 | VREF-centred drift-blocked signal |
+| TP7 STAGE1_OUT | 3 | VREF-centred amplified signal |
+| TP8 STAGE2_OUT | 3 | VREF-centred inverted amplified signal |
+| TP9 VDET | 3/4/5 | buffered detector output |
+| TP10 VMIRROR | 4 | mirrored display signal |
+| TP11 AUDIO_OUT | 5 | NE555 output square wave |
+
+## Build Notes
+
+- Keep Board 2 physically away from Board 4 and Board 5.
+- Run LED and speaker currents through 0V_PWR, not through the oscillator/amp ground return.
+- Use a single 0V star point on Board 1.
+- Decouple every IC locally with 100nF close to its supply pins.
+- If using bar mode on both LM3914s, choose low LED current first. Dot mode is much better for battery life.
+- Label display polarity only after measurement. Because the amplifier chain includes an inverting Stage 2, the final VDET polarity may be opposite to the raw PLL control-voltage movement.
+- Before connecting the display/audio boards, prove Board 2 and Board 3 on the oscilloscope: oscillator frequency, CD4046 lock, PLL_CTRL movement, HP_SIG reset, and VDET centred near VREF.
