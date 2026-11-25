@@ -18,6 +18,8 @@ The detector is centred around a regulated +6V rail. The analogue midpoint refer
 VREF = +3.0V nominal
 ```
 
+Board 2 bench update: the current experimental PLL is running from **9V**, with a measured coil oscillator frequency of **87kHz**. The +6V_REG and VREF_3V wiring elsewhere in this document describes the original five-board design. See the Board 2 bench findings below for the 9V setup; its VCO calibration midpoint is **4.5V**, not 3V. This does not change the downstream amplifier/high-pass reference to 4.5V.
+
 No-target detector signal sits close to VREF. Target events move the signal above or below VREF depending on the direction of the PLL frequency error and the inversion through the amplifier chain.
 
 ## Official Datasheet References
@@ -237,12 +239,12 @@ TI CD4046B uses VDD on pin 16 and VSS on pin 8. The timing resistors on pins 11 
 | 8 | VSS | 0V_A |
 | 9 | VCO input | PLL_CTRL loop-control node |
 | 10 | Demodulator/source follower output | optional buffered PLL output test point; leave unloaded |
-| 11 | R1 timing resistor | 10k fixed + 5k trim to 0V_A, starting point |
-| 12 | R2 timing resistor | 22k to 0V_A, starting point |
+| 11 | R1 timing resistor | current bench setup: 14.7k fixed + 10k variable in series to 0V_A |
+| 12 | R2 timing resistor | current bench setup: 22k to 0V_A; adjustable option below |
 | 13 | Phase comparator II output | through 10k to PLL_CTRL |
 | 14 | Signal input | oscillator signal input |
 | 15 | Zener | unused; leave open |
-| 16 | VDD | +6V_REG |
+| 16 | VDD | +6V_REG in original design; +9V in current bench setup |
 
 ### Colpitts Oscillator Components
 
@@ -268,8 +270,8 @@ The previous measured build ran around 81.94kHz with the 0.5mH coil, 6.8nF and 2
 |---|---|---|
 | U3 | CD4046B | PLL and VCO |
 | C12 | 1nF C0G | CD4046 VCO timing capacitor, pins 6-7 |
-| R7 | 10k + 5k trim | CD4046 pin 11 to 0V_A |
-| R8 | 22k | CD4046 pin 12 to 0V_A |
+| R7 | 14.7k fixed + 10k variable | current bench setup; series connection from CD4046 pin 11 to 0V_A |
+| R8 | 22k | current bench setup, CD4046 pin 12 to 0V_A; proposed adjustable replacement: 18k fixed + 10k trim in series |
 | R9 | 10k | PC2 output pin 13 to PLL_CTRL |
 | C13 | 100nF film/ceramic | PLL_CTRL to 0V_A loop filter |
 | C14 | 1uF film or low-leakage electrolytic | high-pass series capacitor |
@@ -278,6 +280,49 @@ The previous measured build ran around 81.94kHz with the 0.5mH coil, 6.8nF and 2
 | SW_ZERO_A | N.O. switch pole | HP node to VREF_3V |
 | C15 | 100nF | CD4046 local supply decoupling |
 | C16 | 10uF | local +6V bulk capacitor |
+
+### Board 2 Bench Findings - 9V Supply and 87kHz Coil
+
+The current reported measurements and settings are:
+
+| Item | Value / observation |
+|---|---|
+| CD4046 supply | 9V between pin 16 and pin 8 |
+| Coil oscillator frequency | 87kHz |
+| Pin 11 timing resistance | 14.7k fixed + 10k variable in series; actual variable setting not recorded |
+| Pin 12 timing resistance | 22k |
+| Observed lock range | 77kHz to 87kHz: 10kHz wide, midpoint 82kHz |
+| Timing capacitor | design value is 1nF between pins 6 and 7; confirm the fitted value during testing |
+
+The coil currently sits at the upper lock limit, leaving little headroom for an upward frequency shift. If the measured width stays at 10kHz, the desired centred range is approximately **82kHz to 92kHz**. These endpoints are a calibration target, not a verified result.
+
+Pin 11's R1 sets the control-dependent timing current and mainly adjusts the tuning span. Pin 12's R2 adds an offset current and sets the minimum-frequency offset. Reducing R2 shifts the range upward; reducing R1 generally widens the tuning span. Both timing resistors return to **0V_A / pin 8**, not the positive supply or the analogue midpoint reference.
+
+Earlier simple RC estimates are not validated lock limits for this build. Supply voltage, the fitted capacitor, chip variation, control-voltage loading and input waveform all affect the result. Use measured VCO endpoints and lock tests to establish the actual range.
+
+### Centre the VCO on the Coil Frequency
+
+1. Keep the coil stationary and away from metal, and measure its no-target frequency (currently 87kHz). Use the actual PLL supply voltage for calibration.
+2. Temporarily disconnect pin 9 from the PLL_CTRL loop-filter node. Hold pin 9 at half the PLL supply: **4.5V for a 9V supply**, using a divider or potentiometer across that supply. Do not use VREF_3V for this 9V calibration.
+3. Measure pin 4 with an oscilloscope or frequency counter. Adjust the timing resistances until the VCO runs at the measured coil frequency.
+4. To shift the present range upward, reduce R2 on pin 12. A proposed adjustable replacement is **18k fixed + 10k trimmer in series to 0V_A**, initially set to 22k total. Wire the trimmer as a variable resistor with its wiper joined to one end terminal. Adjust R1 on pin 11 if the span also needs changing, then recheck the centre.
+5. Remove the temporary half-supply connection and reconnect pin 9 to PLL_CTRL. With the PLL locked to the no-target coil, check that pin 9 settles near 4.5V.
+6. Verify the lower and upper lock limits by slowly sweeping a suitable test input at pin 14 and allowing the loop to settle. Confirm that pin 4 follows the input with a stable phase relationship. Equal control-voltage headroom does not guarantee exactly equal frequency margins; measure both endpoints.
+
+To distinguish VCO limits from a loop/input problem, disconnect pin 9 from the loop filter and sweep it independently from 0V to 9V, recording pin 4's frequency. If this standalone range is much wider than the observed lock range, check pin 14's waveform, loop-filter loading, comparator selection and settling time. Pin 9 approaching the supply rails at the lock limits supports a VCO-range limitation; a restricted voltage swing suggests another limitation.
+
+### Why Phase Comparator II Is Used
+
+The phase comparator compares the coil signal at pin 14 with VCO feedback from pin 4 to pin 3. Its filtered output adjusts pin 9 until the VCO tracks the coil. Changes in this control voltage feed the detector's high-pass and amplifier stages.
+
+| Comparator | Output | Relevant behaviour |
+|---|---|---|
+| I (PC1) | pin 2 | XOR detector; better noise rejection, but duty cycle affects operation, capture depends on the loop filter, and harmonic locking is possible |
+| II (PC2) | pin 13 | Edge-controlled phase/frequency detector; less dependent on duty cycle and avoids harmonic locking; suitable for tracking the coil frequency |
+
+Board 2 uses **PC2: pin 13 -> 10k loop-filter resistor -> PLL_CTRL -> pin 9**. Leave pin 2 open. Both comparators are inside the CD4046; the output connected to the loop filter selects which one is used. For PC2, the ideal steady-state capture and lock ranges cover the VCO tuning range. The filter still affects acquisition time and transient stability, so a fast sweep can understate the usable range.
+
+Manufacturer reference: [TI CD4046B application report](https://www.ti.com/lit/an/scha002a/scha002a.pdf), sections 3.1 and 3.2, Table 4 and Figure 9.
 
 High-pass cutoff estimate:
 
